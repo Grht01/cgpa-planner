@@ -3,6 +3,7 @@ package com.ahmedimrankabir.cgpaplanner
 import android.app.Application
 import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -29,7 +30,7 @@ class PlannerViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var notice by mutableStateOf<String?>(null)
         private set
-    private var backupMark by mutableStateOf(0)
+    private var backupMark by mutableIntStateOf(0)
     // True once after each finished trimester until a backup is saved or the reminder is postponed.
     val backupDue: Boolean get() = AcademicEngine.finishedTrimesters(data) > backupMark
     // Session-only simulation. It is never persisted or included in exports.
