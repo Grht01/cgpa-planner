@@ -2,7 +2,7 @@ import subprocess,re,time,sys,base64,os
 import xml.etree.ElementTree as E
 PK='com.ahmedimrankabir.cgpaplanner'; API=int(sys.argv[1]); res=[]
 def sh(c,t=60):
-    try: return subprocess.run(['adb','shell',c],capture_output=True,text=True,timeout=t).stdout
+    try: return subprocess.run(['adb','shell',c],capture_output=True,text=True,errors='replace',timeout=t).stdout
     except subprocess.TimeoutExpired: return ''
 def nodes():
     for _ in range(6):
@@ -79,6 +79,9 @@ def export(btn,fn,head):
     body=sh(f'head -c 200 /sdcard/Download/{fn}'); check(f'{btn}: message shown after app was killed',ok); check(f'{btn}: file has content', head in body); print('  size',sh(f'ls -l /sdcard/Download/{fn}').strip())
 if API>=29:
     export('Create JSON backup','cgpa-planner-backup.json','schemaVersion'); export('Export course history CSV','cgpa-course-history.csv','trimester,code'); export('Export PDF report','cgpa-academic-report.pdf','%PDF')
+    subprocess.run(['adb','pull','/sdcard/Download/cgpa-academic-report.pdf','r.pdf'],capture_output=True)
+    txt=subprocess.run(['pdftotext','-layout','r.pdf','-'],capture_output=True,text=True,errors='replace').stdout; print(txt)
+    check('PDF opens and shows the right data', 'CGPA: 4.00' in txt and 'TESTA' in txt and 'Tester' in txt)
     sh('cmd uimode night yes'); time.sleep(3); tap('Home'); shot('dark'); sh('cmd uimode night no')
 log=sh('logcat -d -v brief *:E'); crash=[l for l in log.splitlines() if 'FATAL EXCEPTION' in l or 'ANR in '+PK in l]
 i=log.find('FATAL EXCEPTION'); app=[l for l in log.splitlines() if PK in l and 'AndroidRuntime' in l]
