@@ -2,6 +2,7 @@ name: Android CI
 
 on:
   push:
+    branches-ignore: ["temp/**"]
   pull_request:
   workflow_dispatch:
 
