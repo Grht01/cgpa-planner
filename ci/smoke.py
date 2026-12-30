@@ -64,7 +64,15 @@ check('trimester saved', wait('T1',15,True))
 tap('+ Add course'); e=[n['t'] for n in edits()]; check('credits filled in', '3' in e); put(0,'TESTA'); put(1,'Algebra'); rot(1)
 e=[n['t'] for n in edits()]; check('course form keeps text after rotation','TESTA' in e); rot(0); shot('course')
 tap('Save + next'); check('save and next stays open', wait('TESTA added',10)); put(0,'TESTB'); tap('Save + next'); wait('TESTB added',10); put(0,'OLDC')
-tap('No, first time',False); tap('Yes, old grade was C'); shot('retake'); tap('Save'); check('old grade shown', wait('Old grade C',15)); shot('records')
+tap('No, first time',False)
+for _ in range(5):
+    n=find('Yes, old grade was C')
+    if n: break
+    m=[x for x in nodes() if x['t'].startswith('Yes, old')]
+    if len(m)>2: x=(m[0]['b'][0]+m[0]['b'][2])//2; sh(f"input swipe {x} {m[-2]['b'][1]} {x} {m[0]['b'][1]} 500"); time.sleep(1.5)
+if n: tapn(n)
+else: print('  !! old grade C not reached')
+shot('retake'); tap('Save'); check('old grade shown', wait('Old grade C',15)); shot('records')
 sh('input keyevent 4'); time.sleep(2); check('Back returns to Home', wait('Cumulative GPA',10)); check('CGPA with retake is 3.36', find('3.36')); check('backup reminder shown', find('Back up your records')); shot('home')
 tap('Profile'); put(0,'Tester'); tap('Home'); tap('Profile'); e=edits()
 check('unsaved profile text survives tab change', e and e[0]['t']=='Tester'); tap('Save profile & settings'); time.sleep(2)
