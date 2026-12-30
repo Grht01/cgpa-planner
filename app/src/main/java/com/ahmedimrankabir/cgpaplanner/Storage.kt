@@ -80,6 +80,11 @@ class PlannerStore(private val context: Context) {
         check(atomic.openRead().use { it.readLimited() }.contentEquals(bytes)) { "Atomic write could not be verified." }
     }
 
+    // Number of finished trimesters when the student last backed up or postponed the reminder.
+    private val preferences = context.getSharedPreferences("planner", Context.MODE_PRIVATE)
+    fun loadBackupMark(): Int = preferences.getInt("backup_mark", 0)
+    fun saveBackupMark(mark: Int) { preferences.edit().putInt("backup_mark", mark).apply() }
+
     fun readUri(uri: Uri): ByteArray =
         (context.contentResolver.openInputStream(uri) ?: error("Cannot open selected file.")).use { it.readLimited() }
 
@@ -154,6 +159,9 @@ object PdfReport {
             if (data.profile.requiredCredits > 0) {
                 line("Remaining credits: ${creditText(kotlin.math.max(0.0, data.profile.requiredCredits - summary.earnedCredits))}")
             }
+            data.startingPoint?.let {
+                line("Includes quick start total: CGPA ${fmt(it.cgpa)} over ${creditText(it.gpaCredits)} credits, entered by the student.")
+            }
             line("Retake policy: ${data.settings.retakePolicy.label}")
             line("Minimum CGPA requirement: 2.00")
             y += 8f
@@ -165,11 +173,11 @@ object PdfReport {
                 if (term.attempts.isEmpty()) line("No courses.")
                 term.attempts.forEach { course ->
                     val state = when {
-                        course.grade == Grade.I -> "incomplete"
+                        course.grade.points == null -> course.grade.status.lowercase()
                         course.id in selected -> "counts in CGPA"
                         else -> "history only"
                     }
-                    line("${course.code} — ${course.title} | ${creditText(course.credits)} cr | ${course.grade.label}${course.marks?.let { " ($it)" } ?: ""} | $state")
+                    line("${courseLabel(course.code, course.title)} | ${creditText(course.credits)} cr | ${course.grade.label}${course.marks?.let { " ($it)" } ?: ""} | $state")
                 }
             }
             y += 8f

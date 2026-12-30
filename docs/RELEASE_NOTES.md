@@ -4,6 +4,10 @@ Initial release of an independent offline Android academic planning tool.
 
 ## Features
 
+- Quick start: enter only your current CGPA and completed credits, with no need to add past courses.
+- Fast course entry: credits filled in, title optional, saved courses auto-completed, and "Save + next".
+- Current (in progress) and withdrawn courses, a reminder for incomplete grades, and a list of the retakes that help most.
+- Backup reminder after each finished trimester.
 - Student profile and configurable target CGPA.
 - Trimester and course history with the specified UIU grading scale, marks entry, and incomplete grades.
 - Weighted GPA and CGPA, best/latest retake policy, earned and remaining credits, trend chart.

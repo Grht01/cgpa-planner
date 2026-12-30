@@ -57,13 +57,13 @@ fun ProfileScreen(data: PlannerData, enabled: Boolean, update: ((PlannerData) ->
         text = {
             Column(Modifier.heightIn(max = 420.dp).verticalScrollCompat(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Grade.entries.forEachIndexed { index, grade ->
-                    val range = if (grade.minimumMark == null) "Incomplete" else {
+                    val range = if (grade.minimumMark == null) grade.status else {
                         val upper = if (index == 0) 100 else Grade.entries[index - 1].minimumMark!! - 1
                         "${grade.minimumMark}–$upper"
                     }
                     Row(Modifier.fillMaxWidth()) {
                         Text(range, Modifier.weight(1f))
-                        Text(grade.label, Modifier.weight(0.6f))
+                        Text(if (grade == Grade.IP) "Now" else grade.label, Modifier.weight(0.6f))
                         Text(grade.points?.let(::fmt) ?: "Excluded", Modifier.weight(0.8f))
                     }
                 }
@@ -82,10 +82,10 @@ private fun ProfileForm(data: PlannerData, enabled: Boolean, update: ((PlannerDa
     var name by rememberSaveable { mutableStateOf(data.profile.name) }
     var studentId by rememberSaveable { mutableStateOf(data.profile.studentId) }
     var program by rememberSaveable { mutableStateOf(data.profile.program) }
-    var credits by rememberSaveable { mutableStateOf(if (data.profile.requiredCredits == 0.0) "" else data.profile.requiredCredits.toString()) }
-    var target by rememberSaveable { mutableStateOf(data.profile.targetCgpa.toString()) }
+    var credits by rememberSaveable { mutableStateOf(if (data.profile.requiredCredits == 0.0) "" else numberText(data.profile.requiredCredits)) }
+    var target by rememberSaveable { mutableStateOf(numberText(data.profile.targetCgpa)) }
     var policy by rememberSaveable { mutableStateOf(data.settings.retakePolicy) }
-    var limit by rememberSaveable { mutableStateOf(data.settings.creditLimit.toString()) }
+    var limit by rememberSaveable { mutableStateOf(numberText(data.settings.creditLimit)) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     Panel {
         Field("Student name", name, { name = it }, enabled = enabled)
@@ -95,7 +95,7 @@ private fun ProfileForm(data: PlannerData, enabled: Boolean, update: ((PlannerDa
         Field("Target CGPA (0–4)", target, { target = it }, KeyboardType.Decimal, enabled)
         Choice("Retakes counted in CGPA", policy, RetakePolicy.entries, { policy = it }, enabled) { it.label }
         Field("Suggestion credit limit", limit, { limit = it }, KeyboardType.Decimal, enabled)
-        Text("Incomplete attempts never replace a completed grade. Changing the policy recalculates CGPA and earned credits.")
+        Text("Unfinished and withdrawn attempts never replace a completed grade. Changing the policy recalculates CGPA and earned credits.")
         error?.let { Notice(it, true) }
         Button(onClick = {
             try {
