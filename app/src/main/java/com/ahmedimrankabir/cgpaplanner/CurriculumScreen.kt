@@ -18,6 +18,9 @@ fun CurriculumScreen(data: PlannerData, enabled: Boolean, update: ((PlannerData)
     var confirmImport by rememberSaveable { mutableStateOf(false) }
     var search by rememberSaveable { mutableStateOf("") }
     val passed = AcademicEngine.passedCodes(data)
+    val current = AcademicEngine.withStatus(data, Grade.IP).map { codeKey(it.code) }.toSet()
+    val recorded = AcademicEngine.countedAttempts(data).map { codeKey(it.code) }.toSet()
+    val before = data.startingPoint?.passedCodes.orEmpty().map(::codeKey).toSet()
     val displayed = data.curriculum.filter { it.code.contains(search, true) || it.title.contains(search, true) }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -29,6 +32,9 @@ fun CurriculumScreen(data: PlannerData, enabled: Boolean, update: ((PlannerData)
             Text("CSV columns: code, title, credits, prerequisites, core/elective, recommended trimester. Separate prerequisites with semicolons.", style = MaterialTheme.typography.bodySmall)
             if (data.curriculum.isNotEmpty()) Field("Search course code or title", search, { search = it })
         }
+        if (data.startingPoint != null && data.curriculum.isNotEmpty()) item {
+            Notice("You used quick start, so tick the courses you have already passed. Suggestions will then skip them.")
+        }
         if (displayed.isEmpty()) item { Notice(if (data.curriculum.isEmpty()) "No curriculum loaded." else "No matching courses.") }
         items(displayed, key = { codeKey(it.code) }) { course ->
             Panel {
@@ -37,10 +43,22 @@ fun CurriculumScreen(data: PlannerData, enabled: Boolean, update: ((PlannerData)
                 Text("Prerequisites: ${course.prerequisites.joinToString("; ").ifBlank { "None entered" }}", style = MaterialTheme.typography.bodyMedium)
                 val status = when {
                     codeKey(course.code) in passed -> "Passed"
+                    codeKey(course.code) in current -> "In progress"
                     AcademicEngine.prerequisitesPassed(course, passed) -> "Prerequisites satisfied"
                     else -> "Prerequisites not yet satisfied"
                 }
                 Text(status, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
+                val key = codeKey(course.code)
+                if (data.startingPoint != null && key !in recorded) {
+                    OutlinedButton(onClick = {
+                        update { latest ->
+                            latest.copy(startingPoint = latest.startingPoint?.let { start ->
+                                val others = start.passedCodes.filterNot { codeKey(it) == key }
+                                start.copy(passedCodes = if (key in before) others else others + course.code)
+                            })
+                        }
+                    }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text(if (key in before) "✓ Already passed (tap to undo)" else "I already passed this") }
+                }
                 Row {
                     TextButton(onClick = { editorKey = codeKey(course.code) }, enabled = enabled) { Text("Edit") }
                     TextButton(onClick = { deletingKey = codeKey(course.code) }, enabled = enabled, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete") }

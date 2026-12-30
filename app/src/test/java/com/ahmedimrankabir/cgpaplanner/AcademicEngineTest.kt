@@ -23,7 +23,7 @@ class AcademicEngineTest {
     }
 
     @Test fun exactGradePointsAndPassThreshold() {
-        assertEquals(listOf(4.0,3.67,3.33,3.0,2.67,2.33,2.0,1.67,1.33,1.0,0.0,null),
+        assertEquals(listOf(4.0,3.67,3.33,3.0,2.67,2.33,2.0,1.67,1.33,1.0,0.0,null,null,null),
             Grade.entries.map { it.points })
         assertTrue(Grade.D.passed)
         assertFalse(Grade.F.passed)

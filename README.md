@@ -7,15 +7,15 @@ An independent, offline Android planning application in Kotlin, Jetpack Compose 
 **Android:** API 23+; compile/target SDK 36  
 **Developer:** Ahmed Imran Kabir, Assistant Professor, United International University.
 
-This is a source project with a pinned toolchain and tests. The Android SDK was not available where this archive was prepared, so no APK/AAB has been built or device-tested there. The calculation, CSV and JSON code was compiled with Kotlin 2.0.21 and its unit tests pass; the screens were only type-checked against stand-in Android classes. Use the included CI workflow or Android Studio to verify the build and create the binaries. Do not distribute an untested release.
+This is a source project with a pinned toolchain and tests. Android CI builds the debug APK, runs the unit tests and lint, and checks that the app has no Internet permission. The app has also been tested automatically on Android 6 and Android 16 emulators. Complete the manual checklist and build a signed version before you distribute a release.
 
 ## Screens
 
 | Screen | Function |
 |---|---|
-| Home | CGPA, latest trimester GPA, GPA/earned/remaining credits, target, line chart |
-| Records | Add/edit/delete and reorder trimesters; add/edit/delete course attempts |
-| Plan → Target | Required average for planned new credits, target feasibility |
+| Home | Quick start (current CGPA and completed credits), backup reminder, CGPA, latest trimester GPA, GPA/earned/remaining credits, target, line chart |
+| Records | Add/edit/delete and reorder trimesters; add/edit/delete course attempts, "Save + next" for fast entry, courses in progress and withdrawn |
+| Plan → Target | Required average for planned new credits, target feasibility, retakes that help most |
 | Plan → What-if | Temporary future trimester with new grades or retakes |
 | Plan → Suggestions | Prerequisite-aware ranking within a chosen credit load |
 | Courses | Import and manually edit curriculum, view eligibility |
@@ -28,7 +28,8 @@ See [data model and rules](docs/DATA_MODEL.md) for the complete field definition
 
 - Completed grades are counted using the supplied UIU scale, without intermediate rounding.
 - F counts in attempted GPA credits as 0.00 points and earns no credits.
-- I is excluded from the GPA denominator and numerator. Resolve it by editing the original attempt.
+- I, In progress and W are excluded from the GPA denominator and numerator. When a final grade arrives, edit the original attempt.
+- Quick start stores one total for everything before the first recorded trimester. A course retaken from that period can be marked with its old grade, so it replaces the old grade instead of being counted twice.
 - CGPA and earned credits count one completed attempt for every normalized course code. The chosen policy is best or latest completed grade. Trimester GPA always reflects every completed attempt in that trimester.
 - The course list is empty by default. No official UIU course codes, prerequisites or program requirements have been invented.
 - All personal academic data lives under Android app-private storage in `planner.json`. Android's `AtomicFile` is used to commit edits; JSON is validated before each write and after a restore. No database or login.
