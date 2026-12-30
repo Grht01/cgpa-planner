@@ -3,6 +3,7 @@ package com.ahmedimrankabir.cgpaplanner
 import android.app.Application
 import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -29,6 +30,9 @@ class PlannerViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var notice by mutableStateOf<String?>(null)
         private set
+    private var backupMark by mutableIntStateOf(0)
+    // True once after each finished trimester until a backup is saved or the reminder is postponed.
+    val backupDue: Boolean get() = AcademicEngine.finishedTrimesters(data) > backupMark
     // Session-only simulation. It is never persisted or included in exports.
     var expected by mutableStateOf<List<CourseAttempt>>(emptyList())
         private set
@@ -48,7 +52,9 @@ class PlannerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun load() = runInOrder {
         try {
-            data = withContext(Dispatchers.IO) { store.load() }
+            val (records, mark) = withContext(Dispatchers.IO) { store.load() to store.loadBackupMark() }
+            data = records
+            backupMark = mark
             loadError = null
             loaded = true
         } catch (e: CancellationException) { throw e }
@@ -66,6 +72,13 @@ class PlannerViewModel(app: Application) : AndroidViewModel(app) {
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { notice = "Operation failed: ${e.message ?: e.javaClass.simpleName}" }
         }
+    }
+
+    fun postponeBackup() = markBackedUp(data)
+
+    private fun markBackedUp(records: PlannerData) {
+        backupMark = AcademicEngine.finishedTrimesters(records)
+        store.saveBackupMark(backupMark)
     }
 
     // Changes are applied to the latest records, so an old screen can never overwrite newer data.
@@ -87,6 +100,7 @@ class PlannerViewModel(app: Application) : AndroidViewModel(app) {
             PlannerJson.decode(store.readUri(uri)).also { store.save(it) }
         }
         data = restored
+        markBackedUp(restored)
         expected = emptyList()
         loadError = null
         loaded = true
@@ -103,6 +117,7 @@ class PlannerViewModel(app: Application) : AndroidViewModel(app) {
     fun backup(uri: Uri) = task("Backup saved.") {
         val current = data
         withContext(Dispatchers.IO) { store.writeUri(uri, PlannerJson.encode(current)) }
+        markBackedUp(current)
     }
 
     fun exportCsv(uri: Uri) = task("CSV exported.") {

@@ -88,15 +88,15 @@ fun parseNumber(value: String, label: String): Double =
     value.trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: throw IllegalArgumentException("$label must be a valid number.")
 
 @Composable
-fun TrimesterDialog(original: Trimester?, onDismiss: () -> Unit, onSave: (Trimester) -> Unit) {
-    var name by rememberSaveable { mutableStateOf(original?.name.orEmpty()) }
+fun TrimesterDialog(original: Trimester?, suggestedName: String, onDismiss: () -> Unit, onSave: (Trimester) -> Unit) {
+    var name by rememberSaveable { mutableStateOf(original?.name ?: suggestedName) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (original == null) "Add trimester" else "Edit trimester") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Field("Trimester name", name, { name = it })
+                Field("Trimester name, e.g. Fall 2026", name, { name = it })
                 error?.let { Notice(it, true) }
             }
         },
@@ -120,17 +120,40 @@ fun CourseDialog(
     templates: List<CurriculumCourse>,
     existingCodes: Set<String>,
     onDismiss: () -> Unit,
+    askEarlier: Boolean = false,
+    allowAnother: Boolean = false,
     onSave: (CourseAttempt) -> Unit
 ) {
     var code by rememberSaveable { mutableStateOf(original?.code.orEmpty()) }
     var title by rememberSaveable { mutableStateOf(original?.title.orEmpty()) }
-    var credits by rememberSaveable { mutableStateOf(original?.credits?.toString().orEmpty()) }
+    var credits by rememberSaveable { mutableStateOf(original?.credits?.let(::numberText) ?: DEFAULT_CREDITS) }
+    var earlier by rememberSaveable { mutableStateOf(original?.earlierGrade) }
+    var added by rememberSaveable { mutableStateOf<String?>(null) }
     var grade by rememberSaveable { mutableStateOf(original?.grade ?: Grade.A) }
     var marksMode by rememberSaveable { mutableStateOf(original?.marks != null) }
     var marks by rememberSaveable { mutableStateOf(original?.marks?.toString().orEmpty()) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     var templateOpen by remember { mutableStateOf(false) }
     val eligibleTemplates = templates.filter { codeKey(it.code) !in existingCodes }
+
+    fun save(another: Boolean) {
+        try {
+            val number = if (marksMode) marks.trim().toIntOrNull() ?: kotlin.error("Enter whole-number marks from 0 to 100.") else null
+            val attempt = CourseAttempt(
+                id = original?.id ?: newId(), code = code.trim(), title = title.trim(),
+                credits = parseNumber(credits, "Credits"),
+                grade = number?.let { Grade.fromMarks(it) } ?: grade, marks = number,
+                earlierGrade = if (askEarlier) earlier else original?.earlierGrade
+            )
+            Validation.attempt(attempt)
+            require(codeKey(code) !in existingCodes) { "This course already appears in this trimester/scenario." }
+            onSave(attempt)
+            if (another) {
+                added = attempt.code
+                code = ""; title = ""; credits = DEFAULT_CREDITS; marks = ""; earlier = null; error = null
+            } else onDismiss()
+        } catch (e: Exception) { error = e.message ?: "Invalid course." }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (original == null) "Add course" else "Edit course") },
@@ -141,15 +164,22 @@ fun CourseDialog(
                         OutlinedButton(onClick = { templateOpen = true }, modifier = Modifier.fillMaxWidth()) { Text("Select saved course ▾") }
                         DropdownMenu(expanded = templateOpen, onDismissRequest = { templateOpen = false }, modifier = Modifier.heightIn(max = 280.dp)) {
                             eligibleTemplates.forEach { course ->
-                                DropdownMenuItem(text = { Text("${course.code} · ${course.title}") }, onClick = {
-                                    code = course.code; title = course.title; credits = course.credits.toString(); templateOpen = false
+                                DropdownMenuItem(text = { Text(courseLabel(course.code, course.title)) }, onClick = {
+                                    code = course.code; title = course.title; credits = numberText(course.credits); templateOpen = false
                                 })
                             }
                         }
                     }
                 }
-                Field("Course code", code, { code = it })
-                Field("Course title", title, { title = it })
+                added?.let { Text("$it added. Enter the next course.", color = MaterialTheme.colorScheme.primary) }
+                Field("Course code", code, { typed ->
+                    code = typed
+                    // Fill the details when the code is already known.
+                    eligibleTemplates.find { codeKey(it.code) == codeKey(typed) }?.takeIf { title.isBlank() }?.let {
+                        title = it.title; credits = numberText(it.credits)
+                    }
+                })
+                Field("Course title (optional)", title, { title = it })
                 Field("Credits", credits, { credits = it }, KeyboardType.Decimal)
                 Choice("Grade entry", marksMode, listOf(false, true), { marksMode = it }) {
                     if (it) "Marks (0–100)" else "Letter grade"
@@ -159,26 +189,66 @@ fun CourseDialog(
                     marks.toIntOrNull()?.takeIf { it in 0..100 }?.let { Text("Grade: ${Grade.fromMarks(it).label}") }
                 } else {
                     Choice("Letter grade", grade, Grade.entries, { grade = it }) {
-                        "${it.label} · ${it.points?.let(::fmt) ?: "Incomplete"}"
+                        it.points?.let { points -> "${it.label} · ${fmt(points)}" } ?: it.status
                     }
                 }
+                if (askEarlier) Choice("Taken before quick start?", earlier, listOf(null) + Grade.entries.filter { it.points != null }, { earlier = it }) {
+                    if (it == null) "No, first time" else "Yes, old grade was ${it.label}"
+                }
+                error?.let { Notice(it, true) }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (allowAnother && original == null) TextButton(onClick = { save(true) }) { Text("Save + next") }
+                Button(onClick = { save(false) }) { Text("Save") }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(if (added == null) "Cancel" else "Close") } }
+    )
+}
+
+private const val DEFAULT_CREDITS = "3"
+
+@Composable
+fun QuickStartDialog(data: PlannerData, onDismiss: () -> Unit, update: ((PlannerData) -> PlannerData) -> Unit) {
+    val start = data.startingPoint
+    var cgpa by rememberSaveable { mutableStateOf(start?.cgpa?.let(::numberText).orEmpty()) }
+    var completed by rememberSaveable { mutableStateOf(start?.earnedCredits?.let(::numberText).orEmpty()) }
+    var failed by rememberSaveable { mutableStateOf(start?.let { numberText(it.gpaCredits - it.earnedCredits) } ?: "0") }
+    var required by rememberSaveable { mutableStateOf(if (data.profile.requiredCredits > 0) numberText(data.profile.requiredCredits) else "") }
+    var target by rememberSaveable { mutableStateOf(numberText(data.profile.targetCgpa)) }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Quick start") },
+        text = {
+            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (data.trimesters.isEmpty()) "Copy these from your latest grade report."
+                    else "Enter your totals from before the first trimester in Records, so nothing is counted twice.")
+                Field("Current CGPA", cgpa, { cgpa = it }, KeyboardType.Decimal)
+                Field("Completed credits", completed, { completed = it }, KeyboardType.Decimal)
+                Field("Credits of F grades still in CGPA", failed, { failed = it }, KeyboardType.Decimal)
+                Field("Total degree credits (optional)", required, { required = it }, KeyboardType.Decimal)
+                Field("Target CGPA (0–4)", target, { target = it }, KeyboardType.Decimal)
                 error?.let { Notice(it, true) }
             }
         },
         confirmButton = {
             Button(onClick = {
                 try {
-                    val number = if (marksMode) marks.trim().toIntOrNull() ?: kotlin.error("Enter whole-number marks from 0 to 100.") else null
-                    val attempt = CourseAttempt(
-                        id = original?.id ?: newId(), code = code.trim(), title = title.trim(),
-                        credits = parseNumber(credits, "Credits"),
-                        grade = number?.let { Grade.fromMarks(it) } ?: grade, marks = number
-                    )
-                    Validation.attempt(attempt)
-                    require(codeKey(code) !in existingCodes) { "This course already appears in this trimester/scenario." }
-                    onSave(attempt)
+                    val earned = parseNumber(completed, "Completed credits")
+                    val unpassed = if (failed.isBlank()) 0.0 else parseNumber(failed, "F credits")
+                    require(unpassed >= 0) { "F credits cannot be negative." }
+                    val next = StartingPoint(parseNumber(cgpa, "Current CGPA"), earned + unpassed, earned, start?.passedCodes.orEmpty())
+                    val degree = if (required.isBlank()) 0.0 else parseNumber(required, "Total degree credits")
+                    val goal = parseNumber(target, "Target CGPA")
+                    fun apply(current: PlannerData) = current.copy(startingPoint = next,
+                        profile = current.profile.copy(requiredCredits = degree, targetCgpa = goal))
+                    Validation.data(apply(data))
+                    update(::apply)
                     onDismiss()
-                } catch (e: Exception) { error = e.message ?: "Invalid course." }
+                } catch (e: Exception) { error = e.message }
             }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }

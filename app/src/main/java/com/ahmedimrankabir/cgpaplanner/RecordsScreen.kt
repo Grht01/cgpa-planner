@@ -9,6 +9,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.util.Calendar
 
 // Dialogs are remembered by ID rather than by object, so they survive screen rotation.
 private const val NEW = ""
@@ -20,6 +21,8 @@ fun RecordsScreen(data: PlannerData, enabled: Boolean, update: ((PlannerData) ->
     var courseId by rememberSaveable { mutableStateOf(NEW) }
     var deleteTermId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteCourseId by rememberSaveable { mutableStateOf<String?>(null) }
+    var quickStart by rememberSaveable { mutableStateOf(false) }
+    var removeQuickStart by rememberSaveable { mutableStateOf(false) }
     val counted = AcademicEngine.countedAttempts(data).map { it.id }.toSet()
 
     fun changeTerm(id: String, change: (Trimester) -> Trimester) = update { current ->
@@ -43,6 +46,18 @@ fun RecordsScreen(data: PlannerData, enabled: Boolean, update: ((PlannerData) ->
             Spacer(Modifier.height(8.dp))
             Button(onClick = { editTermId = NEW }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("+ Add trimester") }
         }
+        item {
+            Panel {
+                val start = data.startingPoint
+                Text(if (start == null) "Skip past courses" else "Before these records", fontWeight = FontWeight.SemiBold)
+                if (start == null) Text("Use quick start to enter only your CGPA and credits so far.", style = MaterialTheme.typography.bodySmall)
+                else Text("CGPA ${fmt(start.cgpa)} · ${creditText(start.gpaCredits)} GPA credits · ${creditText(start.earnedCredits)} completed")
+                Row {
+                    TextButton(onClick = { quickStart = true }, enabled = enabled) { Text(if (start == null) "Quick start" else "Edit total") }
+                    if (start != null) TextButton(onClick = { removeQuickStart = true }, enabled = enabled, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Remove total") }
+                }
+            }
+        }
         if (data.trimesters.isEmpty()) item { Notice("No trimesters yet. Create a trimester and enter its courses.") }
         itemsIndexed(data.trimesters, key = { _, term -> term.id }) { index, term ->
             Panel {
@@ -59,15 +74,15 @@ fun RecordsScreen(data: PlannerData, enabled: Boolean, update: ((PlannerData) ->
                     HorizontalDivider()
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text("${course.code} · ${course.title}", fontWeight = FontWeight.Medium)
+                            Text(course.label, fontWeight = FontWeight.Medium)
                             Text("${creditText(course.credits)} credits · ${course.marks?.let { "$it marks · " }.orEmpty()}${when {
-                                course.grade == Grade.I -> "Incomplete"
+                                course.grade.points == null -> course.grade.status
                                 course.id in counted -> "Counts in CGPA"
                                 else -> "History only"
-                            }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }}${course.earlierGrade?.takeIf { data.startingPoint != null }?.let { " · Old grade ${it.label}" }.orEmpty()}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Surface(shape = MaterialTheme.shapes.small, color = if (course.grade == Grade.F) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer) {
-                            Text(course.grade.label, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), fontWeight = FontWeight.Bold)
+                            Text(if (course.grade == Grade.IP) "Now" else course.grade.label, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), fontWeight = FontWeight.Bold)
                         }
                     }
                     Row {
@@ -87,21 +102,27 @@ fun RecordsScreen(data: PlannerData, enabled: Boolean, update: ((PlannerData) ->
 
     editTermId?.let { id ->
         val original = data.trimesters.find { it.id == id }
-        if (id == NEW || original != null) TrimesterDialog(original, { editTermId = null }) { term ->
+        if (id == NEW || original != null) TrimesterDialog(original,
+            Calendar.getInstance().let { TermNames.next(data.trimesters, data.startingPoint != null, it.get(Calendar.YEAR), it.get(Calendar.MONTH) + 1) },
+            { editTermId = null }) { term ->
             if (original == null) update { it.copy(trimesters = it.trimesters + term) }
             else changeTerm(term.id) { it.copy(name = term.name) }
         }
     }
     data.trimesters.find { it.id == courseTermId }?.let { term ->
         val original = term.attempts.find { it.id == courseId }
-        if (courseId == NEW || original != null) CourseDialog(original, data.curriculum,
+        if (courseId == NEW || original != null) CourseDialog(original, savedCourses(data),
             term.attempts.filterNot { it.id == original?.id }.map { codeKey(it.code) }.toSet(),
-            { courseTermId = null }) { course ->
+            { courseTermId = null }, askEarlier = data.startingPoint != null, allowAnother = true) { course ->
             changeTerm(term.id) { latest ->
                 latest.copy(attempts = if (original == null) latest.attempts + course
                     else latest.attempts.map { if (it.id == course.id) course else it })
             }
         }
+    }
+    if (quickStart) QuickStartDialog(data, { quickStart = false }, update)
+    if (removeQuickStart) ConfirmDialog("Remove quick start total?", "CGPA will be calculated only from the trimesters you have recorded.", "Remove", { removeQuickStart = false }) {
+        update { it.copy(startingPoint = null) }
     }
     data.trimesters.find { it.id == deleteTermId }?.let { term ->
         ConfirmDialog("Delete trimester?", "All ${term.attempts.size} course attempts in ${term.name} will be removed.", "Delete", { deleteTermId = null }) {
@@ -118,3 +139,8 @@ fun RecordsScreen(data: PlannerData, enabled: Boolean, update: ((PlannerData) ->
         }
     }
 }
+
+// Courses the student can pick instead of typing: the curriculum first, then anything already recorded.
+fun savedCourses(data: PlannerData): List<CurriculumCourse> =
+    (data.curriculum + data.trimesters.flatMap { term -> term.attempts.map { CurriculumCourse(it.code, it.title, it.credits) } })
+        .distinctBy { codeKey(it.code) }

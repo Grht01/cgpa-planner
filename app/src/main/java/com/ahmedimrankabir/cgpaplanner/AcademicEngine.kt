@@ -9,14 +9,26 @@ data class GpaSummary(val gradePoints: Double, val gpaCredits: Double, val earne
 
 data class TargetResult(val requiredAverage: Double, val reachable: Boolean, val maximumCgpa: Double)
 
+data class RetakeOption(val code: String, val title: String, val credits: Double, val grade: Grade, val gain: Double)
+// needed is how many of the options, best first, reach the target with an A in each; null means not even all of them.
+data class RetakePlan(val options: List<RetakeOption>, val needed: Int?, val cgpaWithNeeded: Double)
+
 data class Suggestion(val code: String, val title: String, val credits: Double, val reason: String, val possibleGain: Double)
 data class SuggestionPlan(val suggestions: List<Suggestion>, val effectiveLimit: Double, val lighterLoad: Boolean, val totalCredits: Double)
 
 object AcademicEngine {
-    // Trimester list order is chronological; an incomplete attempt never replaces a completed grade.
+    // Courses the student first took before the quick start total. They are separated from that total,
+    // so a retake replaces the old grade instead of being counted twice.
+    fun earlierAttempts(data: PlannerData): List<CourseAttempt> =
+        if (data.startingPoint == null) emptyList()
+        else data.trimesters.flatMap { it.attempts }.filter { it.earlierGrade?.points != null }
+            .distinctBy { codeKey(it.code) }
+            .map { it.copy(id = "earlier-${it.id}", grade = it.earlierGrade!!, marks = null, earlierGrade = null) }
+
+    // Trimester list order is chronological; an unfinished or withdrawn attempt never replaces a completed grade.
     fun countedAttempts(data: PlannerData): List<CourseAttempt> {
         val grouped = linkedMapOf<String, CourseAttempt>()
-        data.trimesters.flatMap { it.attempts }.filter { it.grade.points != null }.forEach { attempt ->
+        (earlierAttempts(data) + data.trimesters.flatMap { it.attempts }).filter { it.grade.points != null }.forEach { attempt ->
             val key = codeKey(attempt.code)
             val previous = grouped[key]
             if (previous == null || data.settings.retakePolicy == RetakePolicy.LATEST ||
@@ -36,8 +48,50 @@ object AcademicEngine {
     }
 
     fun trimesterGpa(trimester: Trimester): GpaSummary = summarize(trimester.attempts)
-    fun cgpa(data: PlannerData): GpaSummary = summarize(countedAttempts(data))
-    fun passedCodes(data: PlannerData): Set<String> = countedAttempts(data).filter { it.grade.passed }.map { codeKey(it.code) }.toSet()
+    fun cgpa(data: PlannerData): GpaSummary {
+        val recorded = summarize(countedAttempts(data))
+        val start = data.startingPoint ?: return recorded
+        val earlier = summarize(earlierAttempts(data))
+        val credits = max(0.0, start.gpaCredits - earlier.gpaCredits)
+        // A CGPA typed with two decimals is slightly inexact, so keep the rest within 0.00 and 4.00.
+        val points = (start.cgpa * start.gpaCredits - earlier.gradePoints).coerceIn(0.0, 4.0 * credits)
+        return GpaSummary(
+            points + recorded.gradePoints,
+            credits + recorded.gpaCredits,
+            max(0.0, start.earnedCredits - earlier.earnedCredits) + recorded.earnedCredits
+        )
+    }
+
+    fun passedCodes(data: PlannerData): Set<String> {
+        val counted = countedAttempts(data).associateBy { codeKey(it.code) }
+        val before = data.startingPoint?.passedCodes.orEmpty().map(::codeKey).filter { it !in counted }
+        return counted.filterValues { it.grade.passed }.keys + before
+    }
+
+    private fun latestByCode(data: PlannerData): Map<String, CourseAttempt> =
+        data.trimesters.flatMap { it.attempts }.associateBy { codeKey(it.code) }
+
+    // The latest attempt of these courses is unfinished.
+    fun withStatus(data: PlannerData, grade: Grade): List<CourseAttempt> = latestByCode(data).values.filter { it.grade == grade }
+
+    // Used to suggest a backup: how many trimesters already have a final grade.
+    fun finishedTrimesters(data: PlannerData): Int = data.trimesters.count { term -> term.attempts.any { it.grade.points != null } }
+
+    // Retakes that raise CGPA the most, assuming an A in each.
+    fun retakePlan(data: PlannerData, target: Double): RetakePlan {
+        val current = cgpa(data)
+        val gpa = current.gpa ?: return RetakePlan(emptyList(), null, 0.0)
+        val pending = latestByCode(data).filterValues { it.grade.pending }.keys
+        val options = countedAttempts(data).filter { it.grade != Grade.A && codeKey(it.code) !in pending }
+            .map { RetakeOption(it.code, it.title, it.credits, it.grade, it.credits * (4.0 - it.grade.points!!) / current.gpaCredits) }
+            .sortedWith(compareByDescending<RetakeOption> { it.gain }.thenBy { codeKey(it.code) })
+        var reached = gpa
+        options.forEachIndexed { index, option ->
+            reached += option.gain
+            if (reached >= target - GPA_EPSILON) return RetakePlan(options, index + 1, reached)
+        }
+        return RetakePlan(options, null, reached)
+    }
     fun prerequisitesPassed(course: CurriculumCourse, passed: Set<String>): Boolean =
         course.prerequisites.all { codeKey(it) in passed }
 
@@ -71,8 +125,7 @@ object AcademicEngine {
         val limit = if (belowMinimum) min(data.settings.creditLimit, 9.0) else data.settings.creditLimit
         val counted = countedAttempts(data).associateBy { codeKey(it.code) }
         val passed = passedCodes(data)
-        val pending = data.trimesters.flatMap { it.attempts }.associateBy { codeKey(it.code) }
-            .filterValues { it.grade == Grade.I }.keys
+        val pending = latestByCode(data).filterValues { it.grade.pending }.keys
         val curriculum = data.curriculum.associateBy { codeKey(it.code) }
         data class Candidate(val suggestion: Suggestion, val priority: Int, val unlocks: Int, val trimester: Int)
         val candidates = mutableListOf<Candidate>()

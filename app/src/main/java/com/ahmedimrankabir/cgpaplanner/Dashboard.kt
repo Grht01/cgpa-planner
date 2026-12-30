@@ -3,7 +3,8 @@ package com.ahmedimrankabir.cgpaplanner
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -15,7 +16,12 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.max
 
 @Composable
-fun Dashboard(data: PlannerData, goRecords: () -> Unit) {
+fun Dashboard(
+    data: PlannerData, enabled: Boolean, update: ((PlannerData) -> PlannerData) -> Unit,
+    backupDue: Boolean, backup: () -> Unit, postponeBackup: () -> Unit, goRecords: () -> Unit
+) {
+    var quickStart by rememberSaveable { mutableStateOf(false) }
+    val empty = data.trimesters.isEmpty() && data.startingPoint == null
     val summary = AcademicEngine.cgpa(data)
     val gpa = summary.gpa
     val earned = summary.earnedCredits
@@ -24,6 +30,18 @@ fun Dashboard(data: PlannerData, goRecords: () -> Unit) {
     val lastGpa = last?.let { AcademicEngine.trimesterGpa(it).gpa }
     PageColumn {
         Section(if (data.profile.name.isBlank()) "Academic overview" else "Hello, ${data.profile.name}", data.profile.program.takeIf { it.isNotBlank() })
+        if (empty) Panel {
+            Text("Start in under a minute", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+            Text("Enter your current CGPA and completed credits. You do not need to add past courses.")
+            Button(onClick = { quickStart = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("Quick start") }
+            OutlinedButton(onClick = goRecords, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("Enter every trimester instead") }
+        }
+        if (backupDue) Panel {
+            Text("Back up your records", fontWeight = FontWeight.SemiBold)
+            Text("Your data is only on this phone. Save a backup file so you do not lose it if you change phones or uninstall the app.")
+            Button(onClick = backup, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("Back up now") }
+            TextButton(onClick = postponeBackup, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("Remind me after next trimester") }
+        }
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 Text("Cumulative GPA", color = MaterialTheme.colorScheme.onPrimaryContainer)
@@ -47,7 +65,18 @@ fun Dashboard(data: PlannerData, goRecords: () -> Unit) {
                 Text("${creditText(earned)} / ${creditText(required)} required credits")
             }
         }
-        if (gpa == null) Notice("Add completed course grades to calculate CGPA. Incomplete grades are excluded.")
+        val remaining = required - earned
+        if (gpa != null && remaining > 0) {
+            val plan = AcademicEngine.target(data, data.profile.targetCgpa, remaining)
+            Notice(when {
+                plan.requiredAverage <= GPA_EPSILON -> "Your target of ${fmt(data.profile.targetCgpa)} is already secured, as long as you pass your remaining courses."
+                plan.reachable -> "To finish with ${fmt(data.profile.targetCgpa)}, average about ${fmt(plan.requiredAverage)} in your remaining ${creditText(remaining)} credits."
+                else -> "New courses alone cannot reach ${fmt(data.profile.targetCgpa)}. The highest possible CGPA without retakes is ${fmt(plan.maximumCgpa)}."
+            })
+        }
+        val incomplete = AcademicEngine.withStatus(data, Grade.I)
+        if (incomplete.isNotEmpty()) Notice("Incomplete: ${incomplete.joinToString { it.code }}. UIU's website says an I must be cleared within 15 days of the next trimester or it becomes F. Confirm the exact date with your department.", true)
+        if (gpa == null) Notice("Add completed course grades to calculate CGPA. Unfinished and withdrawn courses are excluded.")
         else if (gpa < MIN_DEGREE_CGPA - GPA_EPSILON) Notice("Below the 2.00 minimum degree CGPA. Review a lighter course load and retakes.", true)
         else Notice("Meets the minimum 2.00 CGPA criterion. Official graduation requirements may include other conditions.")
         Panel {
@@ -58,8 +87,9 @@ fun Dashboard(data: PlannerData, goRecords: () -> Unit) {
                 TrendChart(data.trimesters)
             }
         }
-        if (data.trimesters.isEmpty()) Button(onClick = goRecords, modifier = Modifier.fillMaxWidth()) { Text("Add your first trimester") }
+        if (data.trimesters.isEmpty() && !empty) Button(onClick = goRecords, modifier = Modifier.fillMaxWidth()) { Text("Add your next trimester") }
     }
+    if (quickStart) QuickStartDialog(data, { quickStart = false }, update)
 }
 
 @Composable

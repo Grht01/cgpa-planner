@@ -24,7 +24,12 @@ fun PlanningScreen(data: PlannerData, expected: List<CourseAttempt>, enabled: Bo
         Box(Modifier.weight(1f)) {
             tabs.SaveableStateProvider(tab) {
                 when (tab) {
-                    0 -> key(data.profile.targetCgpa) { TargetScreen(data) }
+                    0 -> {
+                        // Start with this trimester's credits, or everything left in the degree.
+                        val planned = AcademicEngine.withStatus(data, Grade.IP).sumOf { it.credits }.takeIf { it > 0 }
+                            ?: (data.profile.requiredCredits - AcademicEngine.cgpa(data).earnedCredits).takeIf { it > 0 }
+                        key("${data.profile.targetCgpa}|$planned") { TargetScreen(data, planned) }
+                    }
                     1 -> WhatIfScreen(data, expected, enabled, setExpected)
                     else -> SuggestionsScreen(data)
                 }
@@ -34,9 +39,9 @@ fun PlanningScreen(data: PlannerData, expected: List<CourseAttempt>, enabled: Bo
 }
 
 @Composable
-private fun TargetScreen(data: PlannerData) {
-    var target by rememberSaveable { mutableStateOf(data.profile.targetCgpa.toString()) }
-    var credits by rememberSaveable { mutableStateOf("") }
+private fun TargetScreen(data: PlannerData, planned: Double?) {
+    var target by rememberSaveable { mutableStateOf(numberText(data.profile.targetCgpa)) }
+    var credits by rememberSaveable { mutableStateOf(planned?.let(::numberText).orEmpty()) }
     val current = AcademicEngine.cgpa(data)
     val result = if (target.isNotBlank() && credits.isNotBlank()) runCatching {
         AcademicEngine.target(data, parseNumber(target, "Target"), parseNumber(credits, "Planned credits"))
@@ -63,7 +68,30 @@ private fun TargetScreen(data: PlannerData) {
                 Text("Maximum possible CGPA: ${fmt(it.maximumCgpa)}")
             }
         }, onFailure = { Notice(it.message ?: "Invalid inputs.", true) })
+        val goal = target.trim().toDoubleOrNull()?.takeIf { it in 0.0..4.0 }
+        if (goal != null && current.gpa != null && current.gpa!! < goal - GPA_EPSILON) RetakePanel(data, goal)
         Text("Formula: [Target × (current GPA credits + planned credits) − current grade points] ÷ planned credits", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun RetakePanel(data: PlannerData, goal: Double) {
+    val plan = AcademicEngine.retakePlan(data, goal)
+    Panel {
+        Text("Retakes that help most", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+        if (plan.options.isEmpty()) Text(
+            if (data.startingPoint == null) "No recorded course can be improved."
+            else "Quick start does not include your old course grades. To test a retake, open What-if, add the course and choose your old grade under Taken before quick start."
+        ) else {
+            plan.options.take(5).forEach {
+                Text("${courseLabel(it.code, it.title)} (${it.grade.label}): +${fmt(it.gain)} with an A")
+            }
+            Text(when (plan.needed) {
+                null -> "Even an A in every possible retake gives ${fmt(plan.cgpaWithNeeded)}. You also need strong grades in new courses."
+                1 -> "An A in the first one alone brings your CGPA to ${fmt(plan.cgpaWithNeeded)}."
+                else -> "An A in the best ${plan.needed} retakes brings your CGPA to ${fmt(plan.cgpaWithNeeded)}."
+            }, color = MaterialTheme.colorScheme.primary)
+        }
     }
 }
 
@@ -71,9 +99,7 @@ private fun TargetScreen(data: PlannerData) {
 private fun WhatIfScreen(data: PlannerData, expected: List<CourseAttempt>, enabled: Boolean, setExpected: (List<CourseAttempt>) -> Unit) {
     // An empty ID means a new course. IDs survive screen rotation.
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
-    val templates = (data.curriculum + data.trimesters.flatMap { term ->
-        term.attempts.map { CurriculumCourse(it.code, it.title, it.credits) }
-    }).distinctBy { codeKey(it.code) }
+    val templates = savedCourses(data)
     val prior = AcademicEngine.cgpa(data)
     val result = remember(data, expected) { runCatching { AcademicEngine.simulate(data, expected) } }
     val historyKeys = data.trimesters.flatMap { it.attempts }.map { codeKey(it.code) }.toSet()
@@ -94,8 +120,8 @@ private fun WhatIfScreen(data: PlannerData, expected: List<CourseAttempt>, enabl
         if (expected.isEmpty()) Notice("No hypothetical courses. Add a course to see the projected result.")
         expected.forEach { attempt ->
             Panel {
-                Text("${attempt.code} · ${attempt.title}", fontWeight = FontWeight.SemiBold)
-                Text("${creditText(attempt.credits)} credits · ${attempt.grade.label} · ${if (codeKey(attempt.code) in historyKeys) "Retake" else "New course"}")
+                Text(attempt.label, fontWeight = FontWeight.SemiBold)
+                Text("${creditText(attempt.credits)} credits · ${attempt.grade.label} · ${if (codeKey(attempt.code) in historyKeys || (data.startingPoint != null && attempt.earlierGrade != null)) "Retake" else "New course"}")
                 Row {
                     TextButton(onClick = { editingId = attempt.id }, enabled = enabled) { Text("Edit") }
                     TextButton(onClick = { setExpected(expected.filterNot { it.id == attempt.id }) }, enabled = enabled) { Text("Remove") }
@@ -108,7 +134,7 @@ private fun WhatIfScreen(data: PlannerData, expected: List<CourseAttempt>, enabl
     editingId?.let { id ->
         val editing = expected.find { it.id == id }
         CourseDialog(editing, templates, expected.filterNot { it.id == id }.map { codeKey(it.code) }.toSet(),
-            onDismiss = { editingId = null }) { attempt ->
+            onDismiss = { editingId = null }, askEarlier = data.startingPoint != null) { attempt ->
             setExpected(if (editing == null) expected + attempt else expected.map { if (it.id == attempt.id) attempt else it })
         }
     }
@@ -125,12 +151,14 @@ private fun SuggestionsScreen(data: PlannerData) {
             if (plan.lighterLoad) Notice("CGPA below 2.00. A lighter planning load of at most 9 credits is applied (or your lower limit). This is not official UIU policy.", true)
             else Text("Credit limit from your profile settings.")
         }
+        if (data.startingPoint != null && data.curriculum.isNotEmpty() && data.startingPoint.passedCodes.isEmpty())
+            Notice("You used quick start. Open Courses and tick what you have already passed, or passed courses may be suggested again.", true)
         if (data.curriculum.isEmpty()) Notice("No curriculum loaded. Only retakes can be suggested; prerequisites cannot be verified. Check them with your advisor.")
         else Text("Courses with unpassed prerequisites are excluded. Failed courses come first, then a limited number of retakes that raise CGPA, then new courses. More retakes appear only if credits are left over.", style = MaterialTheme.typography.bodyMedium)
         if (plan.suggestions.isEmpty()) Notice("No eligible courses fit the current rules and credit limit.")
         plan.suggestions.forEach { suggestion ->
             Panel {
-                Text("${suggestion.code} · ${suggestion.title}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(courseLabel(suggestion.code, suggestion.title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text("${creditText(suggestion.credits)} credits")
                 Text(suggestion.reason, color = MaterialTheme.colorScheme.primary)
                 if (suggestion.possibleGain > 0 && !suggestion.reason.contains("potential CGPA gain")) {

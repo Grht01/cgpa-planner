@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -15,6 +16,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -71,9 +73,9 @@ fun PlannerTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, content = content)
 }
 
-private enum class Destination(val label: String, val glyph: String) {
-    HOME("Home", "⌂"), RECORDS("Records", "▤"), PLAN("Plan", "◎"),
-    COURSES("Courses", "▦"), PROFILE("Profile", "●")
+private enum class Destination(val label: String, val icon: Int) {
+    HOME("Home", R.drawable.ic_home), RECORDS("Records", R.drawable.ic_records), PLAN("Plan", R.drawable.ic_plan),
+    COURSES("Courses", R.drawable.ic_courses), PROFILE("Profile", R.drawable.ic_profile)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -82,6 +84,8 @@ fun PlannerApp(vm: PlannerViewModel = viewModel()) {
     var destination by rememberSaveable { mutableStateOf(Destination.HOME.name) }
     val selected = Destination.valueOf(destination)
     var confirmRecovery by rememberSaveable { mutableStateOf(false) }
+    // Back returns to Home first, then leaves the app.
+    BackHandler(enabled = selected != Destination.HOME) { destination = Destination.HOME.name }
     val snackbar = remember { SnackbarHostState() }
     val screens = rememberSaveableStateHolder()
     val backup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { it?.let(vm::backup) }
@@ -91,7 +95,7 @@ fun PlannerApp(vm: PlannerViewModel = viewModel()) {
     val importCsv = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::importCurriculum) }
     LaunchedEffect(vm.notice) {
         vm.notice?.let {
-            snackbar.showSnackbar(it, duration = SnackbarDuration.Long)
+            snackbar.showSnackbar(it, duration = SnackbarDuration.Short)
             vm.clearNotice()
         }
     }
@@ -113,7 +117,7 @@ fun PlannerApp(vm: PlannerViewModel = viewModel()) {
                     NavigationBarItem(
                         selected = selected == dest,
                         onClick = { destination = dest.name },
-                        icon = { Text(dest.glyph, style = MaterialTheme.typography.titleLarge) },
+                        icon = { Icon(painterResource(dest.icon), contentDescription = null) },
                         label = { Text(dest.label) }
                     )
                 }
@@ -140,7 +144,12 @@ fun PlannerApp(vm: PlannerViewModel = viewModel()) {
                     // Keeps each screen's unsaved input and scroll position while another tab is open.
                     screens.SaveableStateProvider(selected.name) {
                         when (selected) {
-                            Destination.HOME -> Dashboard(vm.data, goRecords = { destination = Destination.RECORDS.name })
+                            Destination.HOME -> Dashboard(
+                                vm.data, canEdit, vm::update, vm.backupDue,
+                                backup = { backup.launch("cgpa-planner-backup.json") },
+                                postponeBackup = vm::postponeBackup,
+                                goRecords = { destination = Destination.RECORDS.name }
+                            )
                             Destination.RECORDS -> RecordsScreen(vm.data, canEdit, vm::update)
                             Destination.PLAN -> PlanningScreen(vm.data, vm.expected, canEdit, vm::updateExpected)
                             Destination.COURSES -> CurriculumScreen(vm.data, canEdit, vm::update) {
